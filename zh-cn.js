@@ -249,6 +249,49 @@
     }, 250);
   })();
 
+  /* ---------- 1c. 音频解锁兜底 + 诊断入口 ----------
+   * 游戏本身在启动按钮回调里调用 audio.resume()；个别浏览器会把 AudioContext
+   * 一直挂在 suspended，这里在玩家后续任意手势上再唤醒一次。
+   * window.__audioDebug() 可返回音频运行时状态，便于判断是静音、挂起还是解码失败。
+   */
+  (function audioUnlock() {
+    function snapshot() {
+      var au = window.__app && window.__app.audio;
+      if (!au) return { present: false };
+      return {
+        present: true,
+        ctxState: au.ctx ? au.ctx.state : null,
+        failed: !!au._failed,
+        muted: !!au._muted,
+        volume: au._volume,
+        buffers: au._buffers ? au._buffers.size : 0,
+        enabled: !!au.enabled,
+        masterGain: au.master ? au.master.gain.value : null
+      };
+    }
+    window.__audioDebug = snapshot;
+
+    var armed = false;
+    function wake() {
+      var au = window.__app && window.__app.audio;
+      if (au && au.ctx && au.ctx.state === "suspended") {
+        try { au.resume(); } catch (e) {}
+      }
+    }
+    var ticks = 0;
+    var timer = setInterval(function () {
+      var au = window.__app && window.__app.audio;
+      if (!au) return;
+      if (!armed) {
+        armed = true;
+        ["pointerdown", "keydown", "wheel", "touchstart"].forEach(function (ev) {
+          window.addEventListener(ev, wake, { passive: true });
+        });
+      }
+      if (++ticks > 240) clearInterval(timer);
+    }, 500);
+  })();
+
   /* ---------- 2. 看门狗：设备丢失给中文说明，不留黑屏 ---------- */
   function crashCard(reason) {
     if (document.getElementById("tw-gpu-lost")) return;
