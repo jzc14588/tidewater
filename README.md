@@ -4,9 +4,8 @@
 
 基于 **WebGPU** 的 3D 浏览器游戏，纯前端、可离线运行，不依赖任何外部 CDN 或后端服务。
 
-> 在线游玩：把本仓库用 GitHub Pages 发布后，地址形如
-> `https://<你的用户名>.github.io/tidewater/`
-> 直接用 Chrome / Edge 打开即可，无需安装。
+> **在线游玩**：https://jzc14588.github.io/tidewater/  用 Chrome / Edge 直接打开即可，无需安装。
+> **仓库地址**：https://github.com/jzc14588/tidewater
 
 ![潮汐水域 主视觉](ui/keyart.jpg)
 
@@ -109,25 +108,15 @@ npx serve .
 
 然后浏览器打开 `http://localhost:8080`。
 
-## 发布到 GitHub Pages
+## 发布状态
 
-1. 新建一个公开仓库，仓库名建议就用 `tidewater`
-2. 本目录**已经 `git init`（分支 `main`）并暂存了全部文件**，只需补上身份、提交、推送：
+本站已通过 GitHub Pages 发布：
 
-```bash
-git config user.name  "你的名字"
-git config user.email "你的邮箱"
-git commit -m "Tidewater: WebGPU island fishing game"
-git remote add origin https://github.com/<你的用户名>/tidewater.git
-git push -u origin main
-```
+- **游玩地址**：https://jzc14588.github.io/tidewater/
+- **仓库**：https://github.com/jzc14588/tidewater
+- 部署方式：分支 `main`、根目录 `/`；仓库已带 `.nojekyll`，GitHub 不会对资源做 Jekyll 处理。
 
-首次 `git push` 会弹出浏览器让你登录 GitHub，按提示授权即可。
-
-3. 打开仓库 **Settings → Pages**，Source 选 **Deploy from a branch**，Branch 选 `main`、目录选 `/ (root)`，保存
-4. 等一两分钟，访问 `https://<你的用户名>.github.io/tidewater/`
-
-仓库已带 `.nojekyll`，GitHub 不会对资源做 Jekyll 处理。
+以后改动本地文件后，重新提交并推送 `main`，Pages 会自动重新构建。
 
 ## 目录结构
 
