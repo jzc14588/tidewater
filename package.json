@@ -1,0 +1,21 @@
+{
+  "name": "tidewater",
+  "version": "1.0.0",
+  "private": true,
+  "description": "潮汐水域 Tidewater —— 基于 WebGPU 的 3D 小岛钓鱼游戏（浏览器直接游玩）",
+  "scripts": {
+    "serve": "python -m http.server 8080",
+    "audit": "python tools/audit.py",
+    "optimize": "python tools/optimize_images.py",
+    "patch": "python tools/patch_bundle.py",
+    "patch:check": "python tools/patch_bundle.py --check",
+    "patch:restore": "python tools/patch_bundle.py --restore",
+    "sync": "python tools/sync_overlay.py",
+    "check": "node --check zh-cn.js"
+  },
+  "keywords": ["webgpu", "game", "fishing", "three.js"],
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=18"
+  }
+}

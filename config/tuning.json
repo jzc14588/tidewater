@@ -1,0 +1,79 @@
+{
+  "bundle": "assets/index-BbmP2tBA.js",
+  "note": "低配档、画质判定与稳定性参数。原始 src 工程不随包提供，这里通过对打包产物做精确字符串替换实现；每条替换都要求出现次数与 expect 完全一致，任何一条不符就整体放弃写入。改完用 python tools/patch_bundle.py --check 复核，--restore 可还原。",
+  "replacements": [
+    {
+      "find": "renderScale:.6,targetFps:30",
+      "replace": "renderScale:.5,targetFps:30",
+      "expect": 1,
+      "note": "低配预设渲染比例 0.6 → 0.5"
+    },
+    {
+      "find": "o?this.settings.renderScale=.6",
+      "replace": "o?this.settings.renderScale=.5",
+      "expect": 1,
+      "note": "低配档实际生效的渲染比例 0.6 → 0.5"
+    },
+    {
+      "find": "o?{size:1024,splits:[80]",
+      "replace": "o?{size:512,splits:[80]",
+      "expect": 1,
+      "note": "低配档真实阴影贴图 1024 → 512"
+    },
+    {
+      "find": "fftCascades:2",
+      "replace": "fftCascades:1",
+      "expect": 1,
+      "note": "低配海浪 FFT 级联 2 → 1"
+    },
+    {
+      "find": "let t=e&&e.get?e.get(`q`):null",
+      "replace": "let t=e&&e.get?(e.get(`q`)||e.get(`quality`)):null",
+      "expect": 1,
+      "note": "画质 URL 参数兼容 quality="
+    },
+    {
+      "find": "e<=20?`high`:e<=1e3/28?`medium`:`low`",
+      "replace": "e<=9?`high`:e<=15?`medium`:`low`",
+      "expect": 1,
+      "note": "帧率采样判档阈值：<=9ms 才 high，<=15ms 才 medium，其余 low"
+    },
+    {
+      "find": "let r=t.limits||null,i=fk(n,r);i!==`unknown`&&this.settle(i)",
+      "replace": "let r=t.limits||null,i=fk(n,r);i===`unknown`&&window.__twTier&&(i=window.__twTier);i!==`unknown`&&this.settle(i)",
+      "expect": 1,
+      "note": "适配器信息拿不到时用 WebGL 读到的型号兜底判档"
+    },
+    {
+      "find": "this.canvas.width=Math.max(1,Math.floor(e*n))",
+      "replace": "this.canvas.width=Math.min(1280,Math.max(1,Math.floor(e*n)))",
+      "expect": 1,
+      "note": "画布横向像素上限 1280：全屏 1080p 时核显只需画 1280 宽，CSS 再放大填满"
+    },
+    {
+      "find": "this.canvas.height=Math.max(1,Math.floor(t*n))",
+      "replace": "this.canvas.height=Math.min(720,Math.max(1,Math.floor(t*n)))",
+      "expect": 1,
+      "note": "画布纵向像素上限 720"
+    },
+    {
+      "find": "uv2Rect:i?tC.prices:[.99,.99,1,1]",
+      "replace": "uv2Rect:tC.prices",
+      "expect": 1,
+      "note": "两块黑板都贴鱼价表，避免背对玩家的一块空白"
+    }
+  ],
+  "extra_bundles": [
+    {
+      "bundle": "assets/GPU-CCgDO5fU.js",
+      "replacements": [
+        {
+          "find": "c.lost.then(e=>console.error(`WebGPU device lost:`,e.message))",
+          "replace": "c.lost.then(e=>{console.error(`WebGPU device lost:`,e.message);try{window.__twCrash&&window.__twCrash(e.message)}catch(_){}})",
+          "expect": 1,
+          "note": "设备丢失回调直接调看门狗，保证中文提示卡片弹出"
+        }
+      ]
+    }
+  ]
+}

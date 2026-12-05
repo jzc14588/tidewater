@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+	<meta charset="utf-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1" />
+	<title>潮汐水域 · 一座小岛上的钓鱼游戏</title>
+	<meta name="description" content="《潮汐水域 Tidewater》：一座小岛上的 3D 钓鱼游戏。开船出海，在珊瑚礁与深水里作业，天黑前把渔获卖给秦老妈。基于 WebGPU，浏览器直接游玩。" />
+	<meta name="theme-color" content="#0a141e" />
+	<meta name="color-scheme" content="dark" />
+	<meta property="og:type" content="website" />
+	<meta property="og:site_name" content="潮汐水域 · 一座小岛上的钓鱼游戏" />
+	<meta property="og:title" content="潮汐水域 · 一座小岛上的钓鱼游戏" />
+	<meta property="og:description" content="开船出海，在珊瑚礁与深水里作业，天黑前把渔获卖给秦老妈。基于 WebGPU 的 3D 浏览器游戏。" />
+	<meta property="og:image" content="og-image.jpg" />
+	<meta name="twitter:card" content="summary_large_image" />
+	<meta name="twitter:title" content="潮汐水域 · 一座小岛上的钓鱼游戏" />
+	<meta name="twitter:description" content="一座小岛上的 3D 钓鱼游戏，基于 WebGPU，浏览器直接玩。" />
+	<meta name="twitter:image" content="og-image.jpg" />
+	<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
+	<link rel="icon" type="image/png" sizes="512x512" href="icons/icon-512.png" />
+	<link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png" />
+	<link rel="preload" as="image" href="ui/keyart-720.jpg" imagesrcset="ui/keyart-720.jpg 1280w, ui/keyart.jpg 2048w" imagesizes="100vw" />
+	<style>/* 标题行高放开，避免中文汉字底部被裁切；字形平滑 */
+.loader-title{line-height:1.18 !important;padding:.06em 0 .12em !important;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;}</style>
+	<!-- 字体：全部使用本地系统中文字体，不依赖外部网络（GitHub Pages 自包含） -->
+	<style>html,body{background:#000;width:100%;height:100%;margin:0;padding:0;overflow:hidden}#app,#app canvas{display:block}#fps{z-index:50;color:#e8f6ff;pointer-events:none;-webkit-backdrop-filter:blur(8px);letter-spacing:.02em;background:#080e168c;border-radius:6px;padding:5px 9px;font:500 12px/1.2 JetBrains Mono,ui-monospace,monospace;position:fixed;top:10px;left:12px}</style>
+		<style>.loader-sub{font:500 clamp(13px, 1.1vw, 17px)/1.2 "Noto Sans SC", "Microsoft YaHei", var(--tw-font,sans-serif);letter-spacing:.34em;color:#e8f6ffb8;text-indent:.34em;margin:6px 0 0}#nowebgpu{z-index:200;color:#e8f6ff;text-align:left;background:radial-gradient(70% 70% at 50% 45%,#10202e,#04070b 78%);place-items:center;padding:24px;font:400 16px/1.7 Noto Sans SC,Microsoft YaHei,system-ui,sans-serif;display:none;position:fixed;inset:0}#nowebgpu.is-on{display:grid}#nowebgpu .nw-card{-webkit-backdrop-filter:blur(14px);background:#0a141eb8;border:1px solid #78c8e638;border-radius:16px;max-width:640px;padding:32px 34px;box-shadow:0 24px 80px #0009}#nowebgpu h1{letter-spacing:.02em;margin:0 0 10px;font-size:24px;font-weight:600}#nowebgpu p{color:#e8f6ffc7;margin:0 0 14px}#nowebgpu ol{color:#e8f6ffdb;margin:0 0 16px;padding-left:22px}#nowebgpu li{margin:6px 0}#nowebgpu code{color:#9fe3ff;background:#78c8e624;border-radius:5px;padding:2px 6px;font:500 13px/1.4 ui-monospace,monospace}#nowebgpu small{color:#e8f6ff6b;margin-top:16px;font-size:13px;display:block}</style>  <script type="module" crossorigin src="./assets/index-BbmP2tBA.js"></script>
+  <link rel="modulepreload" crossorigin href="./assets/GPU-CCgDO5fU.js">
+  <link rel="modulepreload" crossorigin href="./assets/Frame-Baeda3sr.js">
+  <link rel="stylesheet" crossorigin href="./assets/index-BdOhVfWA.css">
+</head>
+<body>
+	<div id="app"></div>
+	<div id="fps">-- fps</div>
+	<div id="loader" role="status" aria-live="polite" aria-label="正在加载潮汐水域">
+		<img class="loader-art" src="ui/keyart-720.jpg" srcset="ui/keyart-720.jpg 1280w, ui/keyart.jpg 2048w" sizes="100vw" alt="" decoding="async" fetchpriority="high" onload="this.classList.add('is-in')" />
+		<div class="loader-scrim"></div>
+		<div class="loader-inner">
+			<div class="loader-brand">
+				<p class="loader-kicker">一座小岛上的钓鱼游戏</p>
+				<h1 class="loader-title">潮汐水域</h1>
+				<p class="loader-sub" style="display:none">潮汐水域</p>
+				<p class="loader-tagline">开船出海，在珊瑚礁与深水里作业，天黑前把渔获卖给秦老妈。</p>
+			</div>
+			<div class="loader-panel">
+				<div class="loader-row">
+					<span class="loader-status">启动中…</span>
+					<span class="loader-meta"><span class="loader-pct">0%</span><span class="loader-time">0:00</span></span>
+				</div>
+				<div class="loader-bar"><div class="loader-fill"></div><div class="loader-glint"></div></div>
+				<div class="loader-note">首次启动需要编译着色器，可能要一两分钟。之后再次进入会快很多。</div>
+				<div class="loader-tips">
+					<span class="loader-tip-label">提示</span>
+					<div class="loader-tip-list">
+						<p class="loader-tip">按 <kbd>R</kbd> 拿出鱼竿。按住鼠标左键蓄力，松开抛竿：按得越久，抛得越远。</p>
+						<p class="loader-tip">盯住浮漂。几次试探之后它会被拖入水下：那一刻点击鼠标左键扬竿。</p>
+						<p class="loader-tip">中鱼后按住收线，但要让鱼线张力保持在绿色区间。鱼发力时松手，否则会断线。</p>
+						<p class="loader-tip">咬钩的鱼取决于钓点：浅滩、珊瑚礁、陡坡外的深水，以及一天中的时间。</p>
+						<p class="loader-tip">栈桥边鱼摊的秦老妈收购你的渔获。鱼越重越值钱，尽量把大鱼带回来。</p>
+						<p class="loader-tip">船屋的玛尔塔出售升级：更结实的鱼线、更快的卷线器、更大的鱼舱、更多燃料和探鱼器。</p>
+						<p class="loader-tip">在船边按 <kbd>E</kbd> 上船，在舵轮处按 <kbd>E</kbd> 掌舵，再按一次可离开驾驶位在甲板上走动。</p>
+						<p class="loader-tip">按 <kbd>I</kbd> 打开冷藏箱与鱼类图鉴。玛尔塔的甲板灯让你可以在天黑后继续垂钓。</p>
+					</div>
+				</div>
+			</div>
+		</div>
+	</div>
+		<!-- WebGPU 能力检测：不支持时给出中文说明，而不是白屏 -->
+	<div id="nowebgpu" role="alert">
+		<div class="nw-card">
+			<h1>这台设备无法运行《潮汐水域》</h1>
+			<p>本游戏使用 <b>WebGPU</b> 进行实时渲染，需要较新的浏览器与显卡驱动支持。当前环境未检测到可用的 WebGPU。</p>
+			<ol>
+				<li>升级到最新版 <b>Chrome</b> 或 <b>Edge</b>（版本 113 及以上）。</li>
+				<li>在地址栏打开 <code>chrome://flags/#enable-unsafe-webgpu</code>，把该项设为 <b>Enabled</b> 后重启浏览器。</li>
+				<li>更新显卡驱动；笔记本请确认使用的是独立显卡而不是集显。</li>
+				<li>如果使用远程桌面、虚拟机或无独显的旧电脑，可能确实无法运行。</li>
+			</ol>
+			<p>满足条件后刷新本页即可。</p>
+			<small>提示：也可以访问 <code>chrome://gpu</code> 查看 WebGPU 当前状态。</small>
+		</div>
+	</div>
+	<script>
+		( function () {
+			const ok = !! navigator.gpu;
+			if ( ok ) return;
+			const show = () => {
+				const el = document.getElementById( 'nowebgpu' );
+				if ( el ) el.classList.add( 'is-on' );
+				const l = document.getElementById( 'loader' );
+				if ( l ) l.style.display = 'none';
+			};
+			if ( document.readyState === 'loading' ) document.addEventListener( 'DOMContentLoaded', show );
+			else show();
+		} )();
+	</script>
+	<!-- 界面汉化补丁：补齐打包代码中未收录到内置对照表的英文文案 -->
+	<script src="./zh-cn.js"></script>
+</body>
+</html>

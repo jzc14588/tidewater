@@ -1,0 +1,331 @@
+/* 潮汐水域 · 界面汉化 + 低配兜底补丁
+ * 作用：
+ *   1) 打包代码里有少量界面文案没有进内置中英对照表（加载状态、设置面板、提示语、
+ *      镜头标签、单位），这里在 DOM 层补齐，不改打包代码。
+ *   2) 用 WebGL 读一次真实显卡型号，交给游戏的画质判定做兜底，避免核显被“首帧很快”
+ *      误判成高档，进而被驱动判定卡死（DXGI_ERROR_DEVICE_HUNG）。
+ *   3) 看门狗：显卡设备丢失时弹出中文说明卡片，并提供“低画质重试”，而不是留一块黑屏。
+ * 实现：译文精确匹配 + 长词条短语替换 + 数字后的单位归一化，并用观察器覆盖动态界面。
+ */
+(function () {
+  "use strict";
+
+  var DICT = {
+    "TIDEWATER": "潮汐水域",
+    "Ready": "就绪",
+    "Starting WebGPU…": "正在启动图形接口…",
+    "Compiling shaders…": "正在编译着色器…",
+    "Preparing the shaders…": "正在准备着色器…",
+    "Warming up…": "正在预热…",
+    "Shaping the island…": "正在塑造小岛…",
+    "Building the village…": "正在建造村落…",
+    "Building the atmosphere…": "正在构建大气…",
+    "Growing the reef…": "正在生长珊瑚礁…",
+    "Planting the island…": "正在布置小岛植被…",
+    "Rolling in the swell…": "正在推起涌浪…",
+    "Simulating the ocean…": "正在模拟海面…",
+    "Loading…": "正在加载…",
+    "Talk to": "与",
+    "Leave": "离开",
+    "Open settings": "打开设置",
+    "fps": "帧率",
+    "frame": "帧耗时",
+    "1st person": "第一人称",
+    "3rd person": "第三人称",
+    "Third-person camera": "第三人称视角",
+    "AA none": "关闭抗锯齿",
+    "All settings reset": "已恢复默认设置",
+    "Recommended settings applied": "已应用推荐设置",
+    "Advance time": "推进时间",
+    "Click to type a time": "点击可输入时间",
+    "Ball object": "球体",
+    "Board boat": "上船",
+    "Boat camera": "船上视角",
+    "Collapse (H)": "收起（H）",
+    "ContactShadows": "接触阴影",
+    "Cloud Shadow": "云层阴影",
+    "Cloud Weather": "云层天气",
+    "Clouds Panorama (full)": "云层全景（完整）",
+    "Clouds Resolve": "云层合成",
+    "Foam Pattern": "泡沫图案",
+    "Getting around": "移动与探索",
+    "Ground Bounce Bake": "地面反弹光烘焙",
+    "Motion Blur Tiles": "运动模糊分块",
+    "New frame weight": "新帧权重",
+    "Resampling blur (blue)": "重采样模糊（蓝）",
+    "Luma instability (red)": "亮度不稳定（红）",
+    "Clamped (red) / kept (green)": "截断（红）/ 保留（绿）",
+    "Still pixels kept (yellow)": "静止像素保留（黄）",
+    "Locks (green: holding, blue: new)": "锁定（绿：保持，蓝：新）",
+    "Motion (px / frame)": "运动量（像素/帧）",
+    "SMAA edges": "SMAA 边缘",
+    "Presets": "预设",
+    "Settings sections": "设置分组",
+    "Press H to hide the panel, F1 for controls": "按 H 隐藏面板，F1 查看操作",
+    "Take out the rod (by the water or on the boat)": "取出鱼竿（在水边或船上）",
+    "Swim up": "上浮",
+    "Wind up, release to cast. Hold longer to cast farther": "按住蓄力，松开抛竿。按得越久抛得越远",
+    "Let's see what you caught. Fair prices, cash.": "让我看看你钓到了什么。价钱公道，现金结算。",
+    "Distance the wind has blown over open water.": "风在开阔水面上吹过的距离。",
+    "Wind 10 m above the sea. Drives wave height and whitecaps.": "海面 10 米高处的风，决定浪高与白浪。",
+    "The thin sheet of water thrown forward by plunging breakers.": "破碎浪向前推出的那层薄水膜。",
+    "Droplets and mist thrown off breaking crests.": "破碎浪脊溅起的水珠与水雾。",
+    "UI demo: every control is filled with sample data": "界面演示：所有控件都填入了示例数据",
+    "fish portrait unavailable": "鱼类头像不可用",
+    "fish thumbnail failed": "鱼类缩略图加载失败",
+    "Something went wrong:": "出了点问题：",
+    "Vendor: character failed to load": "商人：角色加载失败",
+    "Whale": "鲸鱼",
+    "Debris": "残骸",
+    "Rocks": "岩石",
+    "Vegetation": "植被",
+    "Village": "村落",
+    "Terrain": "地形",
+    "Water": "水面",
+    "Sky": "天空",
+    "Birds": "鸟类",
+    "Critters": "小生物",
+    "Ocean": "海洋",
+    "Settings": "设置",
+    "Depth": "深度",
+    "Afternoon": "午后",
+    "Morning": "清晨",
+    "Evening": "傍晚",
+    "Night": "夜里",
+    "Enabled": "已启用",
+    "Disabled": "已关闭",
+    "knots": "节",
+    "km": "公里",
+    "Space": "空格",
+    "LMB": "左键",
+    "RMB": "右键",
+    "Esc": "退出键",
+    "Shift": "上档键",
+    "Shore": "岸线",
+    "Reef.": "珊瑚礁",
+    "Beach": "沙滩",
+  };
+
+  // 长词条（>= 8 字符）做短语级替换，覆盖“… · 第一人称”这类拼接
+  var PHRASES = [];
+  for (var k in DICT) if (k.length >= 8) PHRASES.push([k, DICT[k]]);
+  PHRASES.sort(function (a, b) { return b[0].length - a[0].length; });
+  // 短词条单独处理（长度不足 8 不进 PHRASES，但模板拼接里需要子串替换）
+  var SHORT_PHRASES = [["Talk to ", "与"]];
+
+  var EXACT = {};
+  for (var k2 in DICT) EXACT[k2.toLowerCase()] = DICT[k2];
+
+  var SKIP = { SCRIPT: 1, STYLE: 1, TEXTAREA: 1, CODE: 1, CANVAS: 1, NOSCRIPT: 1 };
+
+  function unitFix(s) {
+    return s
+      .replace(/(\d+(?:[.,]\d+)?)\s*kg\b/gi, "$1 公斤")
+      .replace(/(\d+(?:[.,]\d+)?)\s*cm\b/gi, "$1 厘米")
+      .replace(/(\d+(?:[.,]\d+)?)\s*ms\b/gi, "$1 毫秒")
+      .replace(/(\d+(?:[.,]\d+)?)\s*fps\b/gi, "$1 帧/秒")
+      .replace(/(\d+(?:[.,]\d+)?)\s*km\b/gi, "$1 公里")
+      .replace(/(\d+(?:[.,]\d+)?)\s*rpm\b/gi, "$1 转/分")
+      .replace(/\bEsc\b/g, "退出键")
+      .replace(/(\d+(?:[.,]\d+)?)\s*m\b(?![a-z])/gi, "$1 米");
+  }
+
+  function translate(raw) {
+    var m = raw.match(/^(\s*)([\s\S]*?)(\s*)$/);
+    var lead = m[1], body = m[2], tail = m[3];
+    if (!body) return raw;
+    var hit = EXACT[body.toLowerCase()];
+    if (hit) return lead + hit + tail;
+    var out = body;
+    for (var i = 0; i < PHRASES.length; i++) {
+      if (out.indexOf(PHRASES[i][0]) !== -1) out = out.split(PHRASES[i][0]).join(PHRASES[i][1]);
+    }
+    for (var j = 0; j < SHORT_PHRASES.length; j++) {
+      if (out.indexOf(SHORT_PHRASES[j][0]) !== -1) out = out.split(SHORT_PHRASES[j][0]).join(SHORT_PHRASES[j][1]);
+    }
+    out = unitFix(out);
+    if (out === body) return raw;
+    return lead + out + tail;
+  }
+
+  function nodeOk(node) {
+    var p = node.parentNode;
+    while (p) {
+      if (SKIP[p.nodeName]) return false;
+      p = p.parentNode;
+    }
+    return true;
+  }
+
+  var COMPASS = { N: "北", E: "东", S: "南", W: "西" };
+
+  function classOf(el) {
+    if (!el) return "";
+    var c = el.className;
+    return String(c && c.baseVal !== undefined ? c.baseVal : c || "");
+  }
+
+  function patchText(node) {
+    if (!nodeOk(node)) return;
+    var t = node.nodeValue;
+    if (!t || !/[A-Za-z]/.test(t) || t.length > 160) return;
+    // 小地图/航向条的方位字母（N/E/S/W）单独处理，避免误伤按键提示里的字母
+    var trim = t.trim();
+    if (trim.length === 1 && COMPASS[trim] && /tw-hdg|gm-map/.test(classOf(node.parentNode))) {
+      node.nodeValue = t.replace(trim, COMPASS[trim]);
+      return;
+    }
+    var nt = translate(t);
+    if (nt !== t) node.nodeValue = nt;
+  }
+
+  function patchAttrs(el) {
+    if (!el || el.nodeType !== 1) return;
+    ["title", "aria-label", "placeholder"].forEach(function (a) {
+      var v = el.getAttribute && el.getAttribute(a);
+      if (v && /[A-Za-z]/.test(v)) {
+        var nv = translate(v);
+        if (nv !== v) el.setAttribute(a, nv);
+      }
+    });
+  }
+
+  function walk(root) {
+    if (!root) return;
+    if (root.nodeType === 3) { patchText(root); return; }
+    if (root.nodeType !== 1) return;
+    patchAttrs(root);
+    var tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+    var n, batch = [];
+    while ((n = tw.nextNode())) batch.push(n);
+    batch.forEach(patchText);
+    var els = root.querySelectorAll ? root.querySelectorAll("[title],[aria-label],[placeholder]") : [];
+    for (var i = 0; i < els.length; i++) patchAttrs(els[i]);
+  }
+
+  var pending = null;
+  function schedule() {
+    if (pending) return;
+    pending = requestAnimationFrame(function () {
+      pending = null;
+      walk(document.body);
+    });
+  }
+
+  /* ---------- 1. 显卡型号兜底：给游戏判档用 ---------- */
+  (function probeTier() {
+    try {
+      var c = document.createElement("canvas");
+      var gl = c.getContext("webgl2") || c.getContext("webgl");
+      if (!gl) return;
+      var ext = gl.getExtension("WEBGL_debug_renderer_info");
+      var r = String((ext && gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) || "");
+      if (/swiftshader|llvmpipe|software|basic render/i.test(r)) window.__twTier = "low";
+      else if (/intel/i.test(r) && /(hd|uhd)\s*graphics\s*(5|6|7|8)[0-9]{2}/i.test(r)) window.__twTier = "low";
+      else if (/intel/i.test(r) && /(hd|uhd)\s*graphics/i.test(r)) window.__twTier = "low";
+      if (gl.getExtension("WEBGL_lose_context")) gl.getExtension("WEBGL_lose_context").loseContext();
+    } catch (e) {}
+  })();
+
+  /* ---------- 1b. 低配档运行时减负：等游戏实例出来后再压一档 ---------- */
+  (function lowTweaks() {
+    var tries = 0;
+    var timer = setInterval(function () {
+      var a = window.__app;
+      if (!a || !a.post || !a.quality) {
+        if (++tries > 240) clearInterval(timer);   // 最多等 60 秒
+        return;
+      }
+      if (a.quality.tier !== "low") { clearInterval(timer); return; }
+      try {
+        a.shadows.enabled = false;                // 关掉阴影视差，省一整趟深度pass
+        if (a.waterMaterial && a.waterMaterial.params && a.waterMaterial.params.ssr) {
+          a.waterMaterial.params.ssr.value = 0;   // 关水面屏幕空间反射
+        }
+        if (a.post && a.post.setScale) a.post.setScale(0.45);  // 内部渲染再降到 45%
+        a.settings.renderScale = 0.45;
+      } catch (e) {}
+      clearInterval(timer);
+    }, 250);
+  })();
+
+  /* ---------- 2. 看门狗：设备丢失给中文说明，不留黑屏 ---------- */
+  function crashCard(reason) {
+    if (document.getElementById("tw-gpu-lost")) return;
+    var wrap = document.createElement("div");
+    wrap.id = "tw-gpu-lost";
+    wrap.style.cssText = "position:fixed;inset:0;z-index:2147483000;display:grid;place-items:center;background:rgba(4,8,12,.92);font:400 15px/1.7 'Microsoft YaHei',system-ui,sans-serif;color:#e8f6ff;padding:24px";
+    var card = document.createElement("div");
+    card.style.cssText = "max-width:600px;background:#0e1b26;border:1px solid #78c8e655;border-radius:16px;padding:26px 28px;box-shadow:0 20px 60px #000a";
+    var h = document.createElement("h2");
+    h.textContent = "显卡被驱动强制重置了";
+    h.style.cssText = "margin:0 0 12px;font-size:20px;font-weight:600";
+    var p1 = document.createElement("p");
+    p1.textContent = "浏览器报的是 DXGI_ERROR_DEVICE_HUNG：这一帧算得太久，Windows 判定显卡卡死，把设备重置了，所以画面全黑。游戏本身没崩，是这台机器的显卡带不动当前画质。";
+    p1.style.cssText = "margin:0 0 10px;color:#cfe6f5";
+    var p2 = document.createElement("p");
+    p2.textContent = "已经替你切到最低画质（渲染比例 50%、阴影 512、单层海浪、关云关雾）。如果还崩，把浏览器窗口缩到 1280×720 以内再试。";
+    p2.style.cssText = "margin:0 0 16px;color:#cfe6f5";
+    var btn = document.createElement("button");
+    btn.textContent = "用最低画质重试";
+    btn.style.cssText = "cursor:pointer;border:0;border-radius:10px;padding:11px 18px;background:#38d9c0;color:#04231f;font:600 15px/1 'Microsoft YaHei',sans-serif";
+    btn.onclick = function () {
+      var u = new URL(location.href);
+      u.searchParams.set("q", "low");
+      location.href = u.toString();
+    };
+    var btn2 = document.createElement("button");
+    btn2.textContent = "继续停留在本页";
+    btn2.style.cssText = "cursor:pointer;margin-left:10px;border:1px solid #78c8e655;border-radius:10px;padding:11px 18px;background:transparent;color:#cfe6f5;font:500 15px/1 'Microsoft YaHei',sans-serif";
+    btn2.onclick = function () { wrap.remove(); };
+    var small = document.createElement("p");
+    small.textContent = reason ? String(reason).slice(0, 180) : "";
+    small.style.cssText = "margin:14px 0 0;font-size:12px;color:#7ea3b8;word-break:break-all";
+    card.appendChild(h); card.appendChild(p1); card.appendChild(p2); card.appendChild(btn); card.appendChild(btn2); card.appendChild(small);
+    wrap.appendChild(card);
+    document.body.appendChild(wrap);
+  }
+  window.__twCrash = crashCard;
+
+  (function hookDevice() {
+    try {
+      var g = navigator.gpu;
+      if (!g || !g.requestDevice || g.__twHooked) return;
+      g.__twHooked = true;
+      var orig = g.requestDevice.bind(g);
+      g.requestDevice = function (desc) {
+        return orig(desc).then(function (dev) {
+          try {
+            dev.lost.then(function (info) { crashCard(info && info.message); });
+          } catch (e) {}
+          return dev;
+        });
+      };
+    } catch (e) {}
+  })();
+
+  function boot() {
+    walk(document.body);
+    new MutationObserver(function (records) {
+      for (var i = 0; i < records.length; i++) {
+        var r = records[i];
+        if (r.type === "characterData") patchText(r.target);
+        else if (r.addedNodes && r.addedNodes.length) {
+          for (var j = 0; j < r.addedNodes.length; j++) {
+            var nd = r.addedNodes[j];
+            if (nd.nodeType === 3) patchText(nd);
+            else if (nd.nodeType === 1) walk(nd);
+          }
+        }
+      }
+    }).observe(document.body, { childList: true, subtree: true, characterData: true });
+    // 面板切换/结算等场景再补几次（低频，页面隐藏时跳过，避免占用低配机器的帧时间）
+    setInterval(function () {
+      if (document.hidden) return;
+      walk(document.body);
+    }, 2500);
+  }
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
+  else boot();
+})();

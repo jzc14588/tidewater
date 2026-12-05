@@ -1,0 +1,14 @@
+Thumbs.db
+Desktop.ini
+.DS_Store
+*.log
+.vscode/
+node_modules/
+_backup/
+__pycache__/
+*.pyc
+
+# 本地服务器启动脚本（含本机路径，不发布）
+启动本地服务器.bat
+serve.py
+
