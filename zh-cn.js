@@ -292,6 +292,350 @@
     }, 500);
   })();
 
+  /* ---------- 1d. 天气：晴朗 / 雨天 / 雷暴（DOM 2D 覆盖层，不改引擎着色器） ----------
+   * 说明：本游戏原引擎只按一天中的时间算太阳/星空，没有内置降雨系统。这里在不改动
+   * 打包渲染管线的前提下，用一层透明 2D 画布叠加雨幕、海面水花，雷暴再叠加闪电与
+   * 合成雷声；同时按天气厚云、压暗曝光、加大风浪。切回「晴朗」时还原进入前的环境参数。
+   */
+  (function weatherSystem() {
+    var MODES = { clear: "晴朗", rain: "雨天", storm: "雷暴" };
+    var ORDER = ["clear", "rain", "storm"];
+    var STORE_KEY = "tidewater.weather";
+
+    var mode = "clear";
+    try {
+      var saved = localStorage.getItem(STORE_KEY);
+      if (saved && MODES[saved]) mode = saved;
+    } catch (e) {}
+
+    var app = null;
+    var baseline = null;
+
+    // ---- 覆盖层 DOM ----
+    var flash = document.createElement("div");
+    flash.id = "tw-weather-flash";
+    flash.style.cssText = "position:fixed;inset:0;z-index:19;pointer-events:none;background:#cfe4ff;opacity:0;";
+    var canvas = document.createElement("canvas");
+    canvas.id = "tw-weather-canvas";
+    canvas.style.cssText = "position:fixed;inset:0;z-index:20;pointer-events:none;display:none;";
+    document.body.appendChild(flash);
+    document.body.appendChild(canvas);
+    var ctx = canvas.getContext("2d");
+
+    var W = 0, H = 0, DPR = 1;
+    var drops = [], splashes = [], bolts = [];
+    var raf = 0, running = false, last = performance.now();
+    var nextFlash = 0, flashLife = 0, flashPeak = 0;
+    var ownCtx = null;
+
+    function num(v, d) { return (typeof v === "number" && isFinite(v)) ? v : d; }
+
+    function resize() {
+      DPR = Math.min(window.devicePixelRatio || 1, 1.5);
+      W = window.innerWidth; H = window.innerHeight;
+      canvas.width = Math.floor(W * DPR);
+      canvas.height = Math.floor(H * DPR);
+      canvas.style.width = W + "px";
+      canvas.style.height = H + "px";
+      ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    }
+    window.addEventListener("resize", resize);
+    resize();
+
+    // ---- 环境参数读取与还原 ----
+    function captureBaseline() {
+      baseline = {
+        exposure: num(app.settings.exposure, 0.55),
+        cloud: app.clouds && app.clouds.coverage ? num(app.clouds.coverage.value, null) : null,
+        cirrus: app.clouds && app.clouds.cirrus ? num(app.clouds.cirrus.value, null) : null,
+        haze: app.haze ? num(app.haze.density.value, null) : null,
+        wind: num(app.fft.local.windSpeed, 7),
+        chop: num(app.fft.choppiness.value, 0.9),
+        swell: num(app.fft.swell.scale, 0.48)
+      };
+    }
+    function setV(obj, key, val) {
+      if (obj && obj[key] && typeof obj[key].value !== "undefined") obj[key].value = val;
+    }
+    function applyBaseline() {
+      if (!baseline) return;
+      app.settings.exposure = baseline.exposure;
+      if (baseline.cloud != null && app.clouds) setV(app.clouds.coverage, "value", baseline.cloud);
+      if (baseline.cirrus != null && app.clouds && app.clouds.cirrus) setV(app.clouds.cirrus, "value", baseline.cirrus);
+      if (baseline.haze != null && app.haze) setV(app.haze.density, "value", baseline.haze);
+      app.fft.local.windSpeed = baseline.wind;
+      app.fft.choppiness.value = baseline.chop;
+      app.fft.swell.scale = baseline.swell;
+    }
+    function applyWeatherUniforms() {
+      var storm = mode === "storm";
+      app.settings.exposure = baseline.exposure * Math.pow(2, storm ? -0.35 : -0.18);
+      if (app.clouds) {
+        setV(app.clouds.coverage, "value", storm ? 1 : 0.92);
+        if (app.clouds.cirrus) setV(app.clouds.cirrus, "value", storm ? 0.3 : 0.55);
+      }
+      if (app.haze) {
+        var baseHaze = baseline.haze == null ? 1 : baseline.haze;
+        setV(app.haze.density, "value", Math.min(4, baseHaze + (storm ? 1.2 : 0.8)));
+      }
+      app.fft.local.windSpeed = storm ? 24 : 14;
+      app.fft.choppiness.value = storm ? 1.5 : 1.2;
+      app.fft.swell.scale = storm ? 1.6 : 1.1;
+    }
+
+    // ---- 粒子 ----
+    function targetDrops() { return mode === "storm" ? 340 : 200; }
+    function newDrop(anyY) {
+      return {
+        x: Math.random() * (W + 200) - 100,
+        y: anyY ? Math.random() * H : -20,
+        len: 10 + Math.random() * 14,
+        speed: 650 + Math.random() * 350,
+        op: 0.25 + Math.random() * 0.35
+      };
+    }
+    function newSplash() {
+      return { x: Math.random() * W, y: H * 0.7 + Math.random() * H * 0.28, life: 0, max: 0.35 + Math.random() * 0.25 };
+    }
+    function makeBolt() {
+      var pts = [];
+      var x = W * (0.2 + Math.random() * 0.6), y = 0;
+      pts.push([x, y]);
+      while (y < H * 0.55) {
+        x += (Math.random() - 0.5) * 60;
+        y += 24 + Math.random() * 30;
+        pts.push([x, y]);
+      }
+      return { pts: pts, life: 0.12, max: 0.12 };
+    }
+
+    function update(dt) {
+      var slant = mode === "storm" ? -1.6 : -0.8;
+      var want = targetDrops();
+      while (drops.length < want) drops.push(newDrop(true));
+      if (drops.length > want) drops.length = want;
+      for (var i = 0; i < drops.length; i++) {
+        var d = drops[i];
+        d.y += d.speed * dt;
+        d.x += slant * dt * 40;
+        if (d.y > H + 20 || d.x < -30) { drops[i] = newDrop(false); }
+      }
+      var spawn = mode === "storm" ? 5 : 2;
+      for (var s = 0; s < spawn; s++) { if (Math.random() < 0.6) splashes.push(newSplash()); }
+      for (var k = splashes.length - 1; k >= 0; k--) {
+        var sp = splashes[k];
+        sp.life += dt;
+        if (sp.life >= sp.max) splashes.splice(k, 1);
+      }
+      // 闪电：仅雷暴
+      if (mode === "storm") {
+        var now = performance.now();
+        if (now >= nextFlash) {
+          flashLife = 1; flashPeak = 0.2 + Math.random() * 0.14;
+          bolts.push(makeBolt());
+          nextFlash = now + 2500 + Math.random() * 6000;
+          setTimeout(playThunder, 900 + Math.random() * 1600);
+        }
+      }
+      if (flashLife > 0) {
+        flashLife -= dt * 2.6;
+        if (flashLife < 0) flashLife = 0;
+      }
+      for (var b = bolts.length - 1; b >= 0; b--) {
+        bolts[b].life -= dt;
+        if (bolts[b].life <= 0) bolts.splice(b, 1);
+      }
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, W, H);
+      // 雨丝
+      ctx.lineWidth = 1;
+      for (var i = 0; i < drops.length; i++) {
+        var d = drops[i];
+        ctx.strokeStyle = "rgba(190,215,230," + d.op.toFixed(3) + ")";
+        ctx.beginPath();
+        ctx.moveTo(d.x, d.y);
+        ctx.lineTo(d.x + slantX(), d.y - d.len);
+        ctx.stroke();
+      }
+      // 海面水花（点点滴滴）
+      for (var s = 0; s < splashes.length; s++) {
+        var sp = splashes[s];
+        var a = (1 - sp.life / sp.max) * 0.5;
+        var r = 1 + sp.life * 8;
+        ctx.strokeStyle = "rgba(200,225,238," + a.toFixed(3) + ")";
+        ctx.beginPath();
+        ctx.ellipse(sp.x, sp.y, r, r * 0.4, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      // 闪电枝杈
+      for (var b = 0; b < bolts.length; b++) {
+        var bolt = bolts[b];
+        var ba = (bolt.life / bolt.max) * 0.9;
+        ctx.strokeStyle = "rgba(230,240,255," + ba.toFixed(3) + ")";
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        bolt.pts.forEach(function (p, idx) { idx ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]); });
+        ctx.stroke();
+      }
+      // 全屏闪光
+      flash.style.opacity = (flashPeak * flashLife).toFixed(3);
+    }
+    function slantX() { return mode === "storm" ? -1.6 : -0.8; }
+
+    function tick(now) {
+      if (!running) return;
+      var dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      update(dt);
+      draw();
+      raf = requestAnimationFrame(tick);
+    }
+    function startLoop() {
+      if (running) return;
+      running = true;
+      last = performance.now();
+      raf = requestAnimationFrame(tick);
+    }
+    function stopLoop() {
+      running = false;
+      if (raf) { cancelAnimationFrame(raf); raf = 0; }
+      ctx.clearRect(0, 0, W, H);
+      flash.style.opacity = 0;
+    }
+
+    // ---- 合成雷声（无需音频素材） ----
+    function playThunder() {
+      try {
+        var ctxA = app && app.audio && app.audio.ctx;
+        if (!ctxA) {
+          if (!ownCtx) {
+            var AC = window.AudioContext || window.webkitAudioContext;
+            if (!AC) return;
+            ownCtx = new AC();
+          }
+          ctxA = ownCtx;
+        }
+        if (ctxA.state === "suspended") ctxA.resume();
+        var dur = 2.0 + Math.random() * 0.8;
+        var len = Math.floor(ctxA.sampleRate * dur);
+        var buf = ctxA.createBuffer(1, len, ctxA.sampleRate);
+        var ch = buf.getChannelData(0);
+        for (var i = 0; i < len; i++) ch[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 1.5);
+        var src = ctxA.createBufferSource(); src.buffer = buf;
+        var lp = ctxA.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 110; lp.Q.value = 0.7;
+        var g = ctxA.createGain(); var t0 = ctxA.currentTime;
+        g.gain.setValueAtTime(0.0001, t0);
+        g.gain.exponentialRampToValueAtTime(0.45, t0 + 0.09);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+        src.connect(lp); lp.connect(g); g.connect(ctxA.destination);
+        src.start();
+      } catch (e) {}
+    }
+
+    // ---- 菜单选择器（挂到「天空」标签页里） ----
+    var segBtns = [], indEl = null;
+    function syncUI() {
+      var idx = ORDER.indexOf(mode);
+      if (indEl) indEl.style.setProperty("--i", idx);
+      segBtns.forEach(function (b, i) { b.setAttribute("aria-checked", i === idx ? "true" : "false"); });
+    }
+    function buildFolder(page) {
+      var sec = document.createElement("section");
+      sec.className = "tw-folder";
+      sec.id = "tw-weather-folder";
+
+      var head = document.createElement("button");
+      head.type = "button";
+      head.className = "tw-folder-head";
+      head.setAttribute("aria-expanded", "true");
+      head.innerHTML = '<span class="tw-folder-title">天气</span>';
+
+      var wrap = document.createElement("div");
+      wrap.className = "tw-folder-wrap";
+      var body = document.createElement("div");
+      body.className = "tw-folder-body";
+      wrap.appendChild(body);
+      sec.appendChild(head);
+      sec.appendChild(wrap);
+
+      var row = document.createElement("div");
+      row.className = "tw-row";
+      var label = document.createElement("span");
+      label.className = "tw-label";
+      label.textContent = "天气";
+      var seg = document.createElement("div");
+      seg.className = "tw-seg";
+      seg.style.setProperty("--n", ORDER.length);
+      seg.setAttribute("role", "radiogroup");
+      indEl = document.createElement("span");
+      indEl.className = "tw-seg-ind";
+      seg.appendChild(indEl);
+      segBtns = [];
+      ORDER.forEach(function (k) {
+        var b = document.createElement("button");
+        b.type = "button";
+        b.className = "tw-seg-btn";
+        b.setAttribute("role", "radio");
+        b.textContent = MODES[k];
+        b.addEventListener("click", function () { setMode(k); });
+        seg.appendChild(b);
+        segBtns.push(b);
+      });
+      row.appendChild(label);
+      row.appendChild(seg);
+      body.appendChild(row);
+      page.appendChild(sec);
+      syncUI();
+
+      head.addEventListener("click", function () {
+        var open = head.getAttribute("aria-expanded") !== "true";
+        head.setAttribute("aria-expanded", String(open));
+        body.style.display = open ? "" : "none";
+      });
+    }
+    function injectPanel() {
+      if (document.getElementById("tw-weather-folder")) return true;
+      var folders = document.querySelectorAll(".tw-folder");
+      var page = null;
+      folders.forEach(function (f) {
+        var t = f.querySelector(".tw-folder-title");
+        if (t && /Sun|Atmosphere/i.test(t.textContent || "")) page = f.closest(".tw-page");
+      });
+      if (!page) return false;
+      buildFolder(page);
+      return true;
+    }
+
+    function setMode(k) {
+      if (!MODES[k]) k = "clear";
+      mode = k;
+      try { localStorage.setItem(STORE_KEY, k); } catch (e) {}
+      if (!baseline) captureBaseline();
+      if (mode === "clear") {
+        applyBaseline();
+        stopLoop();
+        canvas.style.display = "none";
+      } else {
+        applyWeatherUniforms();
+        canvas.style.display = "block";
+        startLoop();
+      }
+      syncUI();
+    }
+
+    // 等游戏实例与面板就绪后接入
+    var applied = false;
+    var poll = setInterval(function () {
+      if (!app) app = window.__app;
+      if (app) {
+        injectPanel();
+        if (!applied) { captureBaseline(); setMode(mode); applied = true; }
+      }
+    }, 500);
+  })();
+
   /* ---------- 2. 看门狗：设备丢失给中文说明，不留黑屏 ---------- */
   function crashCard(reason) {
     if (document.getElementById("tw-gpu-lost")) return;
