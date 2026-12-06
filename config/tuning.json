@@ -55,6 +55,42 @@
       "replace": "uv2Rect:tC.prices",
       "expect": 1,
       "note": "两块黑板都贴鱼价表，避免背对玩家的一块空白"
+    },
+    {
+      "find": "period:[`f32`,9],amplitude:[`f32`,.34],variation:[`f32`,.55],gamma:[`f32`,.78],breakSpan:[`f32`,.13],curl:[`f32`,1],runup:[`f32`,1]",
+      "replace": "period:[`f32`,13],amplitude:[`f32`,1.1],variation:[`f32`,.7],gamma:[`f32`,1.05],breakSpan:[`f32`,.22],curl:[`f32`,1.4],runup:[`f32`,1.4]",
+      "expect": 1,
+      "note": "海岸浪涌：浪高/周期/破碎比/卷曲度/上滩距离整体上调"
+    },
+    {
+      "find": "windSpeed:7,windDirection:25,fetch:120,spreadBlend:.85,swell:.05",
+      "replace": "windSpeed:12,windDirection:25,fetch:300,spreadBlend:.85,swell:.05",
+      "expect": 1,
+      "note": "近海风况：风速 7→12、风区 120→300"
+    },
+    {
+      "find": "scale:.48,windSpeed:6,windDirection:5,fetch:1200,spreadBlend:1,swell:.9,shortWavesFade:.1",
+      "replace": "scale:.8,windSpeed:9,windDirection:5,fetch:1200,spreadBlend:1,swell:.9,shortWavesFade:.1",
+      "expect": 1,
+      "note": "远海涌浪幅度 .48→.8、风速 6→9"
+    },
+    {
+      "find": "choppiness:[`f32`,t.choppiness??.9]",
+      "replace": "choppiness:[`f32`,t.choppiness??1.3]",
+      "expect": 1,
+      "note": "海面碎浪度 .9→1.3"
+    },
+    {
+      "find": "spray:[`f32`,1],sheet:[`f32`,1],emitRange:[`f32`,240]",
+      "replace": "spray:[`f32`,1.8],sheet:[`f32`,1.3],emitRange:[`f32`,240]",
+      "expect": 1,
+      "note": "浪花水雾 1→1.8、浪舌水帘 1→1.3"
+    },
+    {
+      "find": "whitecaps:.5,clarity:1",
+      "replace": "whitecaps:.8,clarity:1",
+      "expect": 1,
+      "note": "白浪覆盖默认 .5→.8"
     }
   ],
   "extra_bundles": [
