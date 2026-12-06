@@ -292,351 +292,307 @@
     }, 500);
   })();
 
-  /* ---------- 1d. 天气：晴朗 / 雨天 / 雷暴（DOM 2D 覆盖层，不改引擎着色器） ----------
-   * 说明：本游戏原引擎只按一天中的时间算太阳/星空，没有内置降雨系统。这里在不改动
-   * 打包渲染管线的前提下，用一层透明 2D 画布叠加雨幕、海面水花，雷暴再叠加闪电与
-   * 合成雷声；同时按天气厚云、压暗曝光、加大风浪。切回「晴朗」时还原进入前的环境参数。
-   */
-  (function weatherSystem() {
-    var MODES = { clear: "晴朗", rain: "雨天", storm: "雷暴" };
-    var ORDER = ["clear", "rain", "storm"];
-    var STORE_KEY = "tidewater.weather";
+  /* ---------- 1d. 天气：晴朗 / 雨天 / 雷暴（覆盖层，不改引擎着色器） ----------
+ * 原引擎只按一天中的时间算太阳/星空，没有内置降雨系统。这里在不动打包渲染管线的
+ * 前提下，用透明 2D 画布叠雨幕、水面水花；雷暴再叠闪电枝杈、全屏闪光与合成雷声，
+ * 并按天气厚云、压暗曝光、加大风浪。切回晴朗时还原进入前的环境参数。
+ * 画质分档：低配机压低粒子数量、关闭闪电枝杈以保帧率；高配机粒子更密、效果更足。
+ */
+(function weatherSystem() {
+  var MODES = { clear: "晴朗", rain: "雨天", storm: "雷暴" };
+  var ORDER = ["clear", "rain", "storm"];
+  var STORE_KEY = "tidewater.weather";
+  // 自动轮换概率：晴天最多，雨天次之，雷暴最少
+  var WEIGHTS = { clear: 0.6, rain: 0.25, storm: 0.15 };
+  var REROLL_MS = 90000;
 
-    var mode = "clear";
+  var mode = "clear";
+  try { var sv = localStorage.getItem(STORE_KEY); if (sv && MODES[sv]) mode = sv; } catch (e) {}
+
+  var app = null, baseline = null;
+  var state = { mode: mode };
+
+  var flash = document.createElement("div");
+  flash.id = "tw-weather-flash";
+  flash.style.cssText = "position:fixed;inset:0;z-index:19;pointer-events:none;background:#cfe4ff;opacity:0;";
+  var canvas = document.createElement("canvas");
+  canvas.id = "tw-weather-canvas";
+  canvas.style.cssText = "position:fixed;inset:0;z-index:20;pointer-events:none;display:none;";
+  document.body.appendChild(flash);
+  document.body.appendChild(canvas);
+  var ctx = canvas.getContext("2d");
+
+  var W = 0, H = 0, DPR = 1;
+  var drops = [], splashes = [], bolts = [];
+  var raf = 0, running = false, last = performance.now();
+  var nextFlash = 0, flashLife = 0, flashPeak = 0;
+  var ownCtx = null, nextReroll = 0;
+
+  function num(v, d) { return (typeof v === "number" && isFinite(v)) ? v : d; }
+  function tierLow() {
+    if (window.__twTier === "low") return true;
+    if (app && app.quality && app.quality.tier === "low") return true;
+    return false;
+  }
+
+  function resize() {
+    DPR = Math.min(window.devicePixelRatio || 1, 1.5);
+    W = window.innerWidth; H = window.innerHeight;
+    canvas.width = Math.floor(W * DPR);
+    canvas.height = Math.floor(H * DPR);
+    canvas.style.width = W + "px";
+    canvas.style.height = H + "px";
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  window.addEventListener("resize", resize);
+  resize();
+
+  function captureBaseline() {
+    baseline = {
+      exposure: num(app.settings.exposure, 0.55),
+      cloud: app.clouds && app.clouds.coverage ? num(app.clouds.coverage.value, null) : null,
+      cirrus: app.clouds && app.clouds.cirrus ? num(app.clouds.cirrus.value, null) : null,
+      haze: app.haze ? num(app.haze.density.value, null) : null,
+      wind: num(app.fft.local.windSpeed, 7),
+      chop: num(app.fft.choppiness.value, 0.9),
+      swell: num(app.fft.swell.scale, 0.48),
+      shoreAmp: app.shore ? num(app.shore.amplitude.value, null) : null,
+      shorePeriod: app.shore ? num(app.shore.period.value, null) : null
+    };
+  }
+  function setV(obj, key, val) {
+    if (obj && obj[key] && typeof obj[key].value !== "undefined") obj[key].value = val;
+  }
+  function applyBaseline() {
+    if (!baseline) return;
+    app.settings.exposure = baseline.exposure;
+    if (baseline.cloud != null && app.clouds) setV(app.clouds.coverage, "value", baseline.cloud);
+    if (baseline.cirrus != null && app.clouds && app.clouds.cirrus) setV(app.clouds.cirrus, "value", baseline.cirrus);
+    if (baseline.haze != null && app.haze) setV(app.haze.density, "value", baseline.haze);
+    app.fft.local.windSpeed = baseline.wind;
+    app.fft.choppiness.value = baseline.chop;
+    app.fft.swell.scale = baseline.swell;
+    if (app.shore) {
+      if (baseline.shoreAmp != null) setV(app.shore.amplitude, "value", baseline.shoreAmp);
+      if (baseline.shorePeriod != null) setV(app.shore.period, "value", baseline.shorePeriod);
+    }
+  }
+  function applyWeather() {
+    var storm = mode === "storm";
+    app.settings.exposure = baseline.exposure * Math.pow(2, storm ? -0.35 : -0.18);
+    if (app.clouds) {
+      setV(app.clouds.coverage, "value", storm ? 1 : 0.92);
+      if (app.clouds.cirrus) setV(app.clouds.cirrus, "value", storm ? 0.3 : 0.55);
+    }
+    if (app.haze) {
+      var bh = baseline.haze == null ? 1 : baseline.haze;
+      setV(app.haze.density, "value", Math.min(4, bh + (storm ? 1.2 : 0.8)));
+    }
+    app.fft.local.windSpeed = storm ? 26 : 15;
+    app.fft.choppiness.value = storm ? 1.5 : 1.25;
+    app.fft.swell.scale = storm ? 1.65 : 1.15;
+    if (app.shore) {
+      setV(app.shore.amplitude, "value", storm ? 1.3 : 0.7);
+      setV(app.shore.period, "value", storm ? 10 : 11);
+    }
+  }
+
+  function targetDrops() {
+    return tierLow() ? (mode === "storm" ? 200 : 120) : (mode === "storm" ? 420 : 260);
+  }
+  function newDrop(anyY) {
+    return {
+      x: Math.random() * (W + 200) - 100,
+      y: anyY ? Math.random() * H : -20,
+      len: 10 + Math.random() * 14,
+      speed: 650 + Math.random() * 350,
+      op: 0.25 + Math.random() * 0.35
+    };
+  }
+  function newSplash() {
+    return { x: Math.random() * W, y: H * 0.7 + Math.random() * H * 0.28, life: 0, max: 0.35 + Math.random() * 0.25 };
+  }
+  function makeBolt() {
+    var pts = [], x = W * (0.2 + Math.random() * 0.6), y = 0;
+    pts.push([x, y]);
+    while (y < H * 0.55) { x += (Math.random() - 0.5) * 60; y += 24 + Math.random() * 30; pts.push([x, y]); }
+    return { pts: pts, life: 0.12, max: 0.12 };
+  }
+
+  function update(dt) {
+    var slant = mode === "storm" ? -1.6 : -0.8;
+    var want = targetDrops();
+    while (drops.length < want) drops.push(newDrop(true));
+    if (drops.length > want) drops.length = want;
+    for (var i = 0; i < drops.length; i++) {
+      var d = drops[i];
+      d.y += d.speed * dt; d.x += slant * dt * 40;
+      if (d.y > H + 20 || d.x < -30) drops[i] = newDrop(false);
+    }
+    var spawn = mode === "storm" ? 5 : 2;
+    for (var s = 0; s < spawn; s++) if (Math.random() < 0.6) splashes.push(newSplash());
+    for (var k = splashes.length - 1; k >= 0; k--) {
+      var sp = splashes[k]; sp.life += dt;
+      if (sp.life >= sp.max) splashes.splice(k, 1);
+    }
+    if (mode === "storm") {
+      var now = performance.now();
+      if (now >= nextFlash) {
+        flashLife = 1; flashPeak = 0.2 + Math.random() * 0.14;
+        if (!tierLow()) bolts.push(makeBolt());
+        nextFlash = now + 2500 + Math.random() * 6000;
+        setTimeout(playThunder, 900 + Math.random() * 1600);
+      }
+    }
+    if (flashLife > 0) { flashLife -= dt * 2.6; if (flashLife < 0) flashLife = 0; }
+    for (var b = bolts.length - 1; b >= 0; b--) { bolts[b].life -= dt; if (bolts[b].life <= 0) bolts.splice(b, 1); }
+  }
+
+  function draw() {
+    ctx.clearRect(0, 0, W, H);
+    ctx.lineWidth = 1;
+    for (var i = 0; i < drops.length; i++) {
+      var d = drops[i];
+      ctx.strokeStyle = "rgba(190,215,230," + d.op.toFixed(3) + ")";
+      ctx.beginPath(); ctx.moveTo(d.x, d.y); ctx.lineTo(d.x + slantX(), d.y - d.len); ctx.stroke();
+    }
+    for (var s = 0; s < splashes.length; s++) {
+      var sp = splashes[s];
+      var a = (1 - sp.life / sp.max) * 0.5, r = 1 + sp.life * 8;
+      ctx.strokeStyle = "rgba(200,225,238," + a.toFixed(3) + ")";
+      ctx.beginPath(); ctx.ellipse(sp.x, sp.y, r, r * 0.4, 0, 0, Math.PI * 2); ctx.stroke();
+    }
+    for (var b = 0; b < bolts.length; b++) {
+      var bolt = bolts[b], ba = (bolt.life / bolt.max) * 0.9;
+      ctx.strokeStyle = "rgba(230,240,255," + ba.toFixed(3) + ")";
+      ctx.lineWidth = 1.6; ctx.beginPath();
+      bolt.pts.forEach(function (p, idx) { idx ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]); });
+      ctx.stroke();
+    }
+    flash.style.opacity = (flashPeak * flashLife).toFixed(3);
+  }
+  function slantX() { return mode === "storm" ? -1.6 : -0.8; }
+
+  function tick(now) {
+    if (!running) return;
+    var dt = Math.min(0.05, (now - last) / 1000); last = now;
+    update(dt); draw(); raf = requestAnimationFrame(tick);
+  }
+  function startLoop() { if (running) return; running = true; last = performance.now(); raf = requestAnimationFrame(tick); }
+  function stopLoop() {
+    running = false; if (raf) { cancelAnimationFrame(raf); raf = 0; }
+    ctx.clearRect(0, 0, W, H); flash.style.opacity = 0;
+  }
+
+  function playThunder() {
     try {
-      var saved = localStorage.getItem(STORE_KEY);
-      if (saved && MODES[saved]) mode = saved;
+      var ctxA = app && app.audio && app.audio.ctx;
+      if (!ctxA) {
+        if (!ownCtx) { var AC = window.AudioContext || window.webkitAudioContext; if (!AC) return; ownCtx = new AC(); }
+        ctxA = ownCtx;
+      }
+      if (ctxA.state === "suspended") ctxA.resume();
+      var dur = 2.0 + Math.random() * 0.8, len = Math.floor(ctxA.sampleRate * dur);
+      var buf = ctxA.createBuffer(1, len, ctxA.sampleRate), ch = buf.getChannelData(0);
+      for (var i = 0; i < len; i++) ch[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 1.5);
+      var src = ctxA.createBufferSource(); src.buffer = buf;
+      var lp = ctxA.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 110; lp.Q.value = 0.7;
+      var g = ctxA.createGain(), t0 = ctxA.currentTime;
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(0.45, t0 + 0.09);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+      src.connect(lp); lp.connect(g); g.connect(ctxA.destination); src.start();
     } catch (e) {}
+  }
 
-    var app = null;
-    var baseline = null;
+  // ---- 面板注入：优先走引擎面板原生 API，失败再 DOM 兜底 ----
+  var injected = false, selCtl = null;
+  function buildViaApi() {
+    var ui = window.__ui;
+    if (!ui || typeof ui.getTab !== "function") return false;
+    var tab = ui.getTab("sky");
+    if (!tab || typeof tab.addFolder !== "function") return false;
+    var folder = tab.addFolder("天气", { icon: "cloud" });
+    selCtl = folder.addSelect({
+      label: "天气", object: state, key: "mode",
+      options: [{ label: "晴朗", value: "clear" }, { label: "雨天", value: "rain" }, { label: "雷暴", value: "storm" }],
+      onChange: function (v) { setMode(v); }
+    });
+    return true;
+  }
+  function buildDomFallback() {
+    var folders = document.querySelectorAll(".tw-folder"), page = null;
+    folders.forEach(function (f) {
+      var t = f.querySelector(".tw-folder-title");
+      if (t && /Sun|Atmosphere/i.test(t.textContent || "")) page = f.closest(".tw-page");
+    });
+    if (!page) return false;
+    var sec = document.createElement("section");
+    sec.className = "tw-folder"; sec.id = "tw-weather-folder";
+    var head = document.createElement("button"); head.type = "button"; head.className = "tw-folder-head";
+    head.setAttribute("aria-expanded", "true");
+    head.innerHTML = '<span class="tw-folder-title">天气</span>';
+    var wrap = document.createElement("div"); wrap.className = "tw-folder-wrap";
+    var body = document.createElement("div"); body.className = "tw-folder-body";
+    wrap.appendChild(body); sec.appendChild(head); sec.appendChild(wrap);
+    var row = document.createElement("div"); row.className = "tw-row";
+    var label = document.createElement("span"); label.className = "tw-label"; label.textContent = "天气";
+    var seg = document.createElement("div"); seg.className = "tw-seg"; seg.style.setProperty("--n", ORDER.length); seg.setAttribute("role", "radiogroup");
+    var ind = document.createElement("span"); ind.className = "tw-seg-ind"; seg.appendChild(ind);
+    var btns = [];
+    ORDER.forEach(function (k) {
+      var b = document.createElement("button"); b.type = "button"; b.className = "tw-seg-btn";
+      b.setAttribute("role", "radio"); b.textContent = MODES[k];
+      b.addEventListener("click", function () { setMode(k); });
+      seg.appendChild(b); btns.push(b);
+    });
+    row.appendChild(label); row.appendChild(seg); body.appendChild(row); page.appendChild(sec);
+    head.addEventListener("click", function () {
+      var open = head.getAttribute("aria-expanded") !== "true";
+      head.setAttribute("aria-expanded", String(open)); body.style.display = open ? "" : "none";
+    });
+    syncDom(btns, ind);
+    return true;
+  }
+  function syncDom(btns, ind) {
+    if (!btns) return;
+    var idx = ORDER.indexOf(mode);
+    if (ind) ind.style.setProperty("--i", idx);
+    btns.forEach(function (b, i) { b.setAttribute("aria-checked", i === idx ? "true" : "false"); });
+  }
+  function inject() {
+    if (injected) return;
+    if (buildViaApi()) { injected = true; return; }
+    if (buildDomFallback()) injected = true;
+  }
 
-    // ---- 覆盖层 DOM ----
-    var flash = document.createElement("div");
-    flash.id = "tw-weather-flash";
-    flash.style.cssText = "position:fixed;inset:0;z-index:19;pointer-events:none;background:#cfe4ff;opacity:0;";
-    var canvas = document.createElement("canvas");
-    canvas.id = "tw-weather-canvas";
-    canvas.style.cssText = "position:fixed;inset:0;z-index:20;pointer-events:none;display:none;";
-    document.body.appendChild(flash);
-    document.body.appendChild(canvas);
-    var ctx = canvas.getContext("2d");
+  function setMode(k) {
+    if (!MODES[k]) k = "clear";
+    mode = k; state.mode = k;
+    try { localStorage.setItem(STORE_KEY, k); } catch (e) {}
+    if (!baseline) captureBaseline();
+    if (mode === "clear") { applyBaseline(); stopLoop(); canvas.style.display = "none"; }
+    else { applyWeather(); canvas.style.display = "block"; startLoop(); }
+  }
+  function rollWeather() {
+    var r = Math.random(), acc = 0, pick = "clear";
+    for (var i = 0; i < ORDER.length; i++) { var m = ORDER[i]; acc += WEIGHTS[m]; if (r <= acc) { pick = m; break; } }
+    setMode(pick);
+  }
 
-    var W = 0, H = 0, DPR = 1;
-    var drops = [], splashes = [], bolts = [];
-    var raf = 0, running = false, last = performance.now();
-    var nextFlash = 0, flashLife = 0, flashPeak = 0;
-    var ownCtx = null;
+  var applied = false;
+  var poll = setInterval(function () {
+    if (!app) app = window.__app;
+    inject();
+    if (app && !applied) { captureBaseline(); setMode(mode); applied = true; }
+    var now = performance.now();
+    if (app && now >= nextReroll) { nextReroll = now + REROLL_MS; rollWeather(); }
+  }, 500);
 
-    function num(v, d) { return (typeof v === "number" && isFinite(v)) ? v : d; }
+  window.__weather = { getMode: function () { return mode; }, setMode: setMode, state: state, tierLow: tierLow };
+})();
 
-    function resize() {
-      DPR = Math.min(window.devicePixelRatio || 1, 1.5);
-      W = window.innerWidth; H = window.innerHeight;
-      canvas.width = Math.floor(W * DPR);
-      canvas.height = Math.floor(H * DPR);
-      canvas.style.width = W + "px";
-      canvas.style.height = H + "px";
-      ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-    }
-    window.addEventListener("resize", resize);
-    resize();
-
-    // ---- 环境参数读取与还原 ----
-    function captureBaseline() {
-      baseline = {
-        exposure: num(app.settings.exposure, 0.55),
-        cloud: app.clouds && app.clouds.coverage ? num(app.clouds.coverage.value, null) : null,
-        cirrus: app.clouds && app.clouds.cirrus ? num(app.clouds.cirrus.value, null) : null,
-        haze: app.haze ? num(app.haze.density.value, null) : null,
-        wind: num(app.fft.local.windSpeed, 7),
-        chop: num(app.fft.choppiness.value, 0.9),
-        swell: num(app.fft.swell.scale, 0.48)
-      };
-    }
-    function setV(obj, key, val) {
-      if (obj && obj[key] && typeof obj[key].value !== "undefined") obj[key].value = val;
-    }
-    function applyBaseline() {
-      if (!baseline) return;
-      app.settings.exposure = baseline.exposure;
-      if (baseline.cloud != null && app.clouds) setV(app.clouds.coverage, "value", baseline.cloud);
-      if (baseline.cirrus != null && app.clouds && app.clouds.cirrus) setV(app.clouds.cirrus, "value", baseline.cirrus);
-      if (baseline.haze != null && app.haze) setV(app.haze.density, "value", baseline.haze);
-      app.fft.local.windSpeed = baseline.wind;
-      app.fft.choppiness.value = baseline.chop;
-      app.fft.swell.scale = baseline.swell;
-    }
-    function applyWeatherUniforms() {
-      var storm = mode === "storm";
-      app.settings.exposure = baseline.exposure * Math.pow(2, storm ? -0.35 : -0.18);
-      if (app.clouds) {
-        setV(app.clouds.coverage, "value", storm ? 1 : 0.92);
-        if (app.clouds.cirrus) setV(app.clouds.cirrus, "value", storm ? 0.3 : 0.55);
-      }
-      if (app.haze) {
-        var baseHaze = baseline.haze == null ? 1 : baseline.haze;
-        setV(app.haze.density, "value", Math.min(4, baseHaze + (storm ? 1.2 : 0.8)));
-      }
-      app.fft.local.windSpeed = storm ? 24 : 14;
-      app.fft.choppiness.value = storm ? 1.5 : 1.2;
-      app.fft.swell.scale = storm ? 1.6 : 1.1;
-    }
-
-    // ---- 粒子 ----
-    function targetDrops() { return mode === "storm" ? 340 : 200; }
-    function newDrop(anyY) {
-      return {
-        x: Math.random() * (W + 200) - 100,
-        y: anyY ? Math.random() * H : -20,
-        len: 10 + Math.random() * 14,
-        speed: 650 + Math.random() * 350,
-        op: 0.25 + Math.random() * 0.35
-      };
-    }
-    function newSplash() {
-      return { x: Math.random() * W, y: H * 0.7 + Math.random() * H * 0.28, life: 0, max: 0.35 + Math.random() * 0.25 };
-    }
-    function makeBolt() {
-      var pts = [];
-      var x = W * (0.2 + Math.random() * 0.6), y = 0;
-      pts.push([x, y]);
-      while (y < H * 0.55) {
-        x += (Math.random() - 0.5) * 60;
-        y += 24 + Math.random() * 30;
-        pts.push([x, y]);
-      }
-      return { pts: pts, life: 0.12, max: 0.12 };
-    }
-
-    function update(dt) {
-      var slant = mode === "storm" ? -1.6 : -0.8;
-      var want = targetDrops();
-      while (drops.length < want) drops.push(newDrop(true));
-      if (drops.length > want) drops.length = want;
-      for (var i = 0; i < drops.length; i++) {
-        var d = drops[i];
-        d.y += d.speed * dt;
-        d.x += slant * dt * 40;
-        if (d.y > H + 20 || d.x < -30) { drops[i] = newDrop(false); }
-      }
-      var spawn = mode === "storm" ? 5 : 2;
-      for (var s = 0; s < spawn; s++) { if (Math.random() < 0.6) splashes.push(newSplash()); }
-      for (var k = splashes.length - 1; k >= 0; k--) {
-        var sp = splashes[k];
-        sp.life += dt;
-        if (sp.life >= sp.max) splashes.splice(k, 1);
-      }
-      // 闪电：仅雷暴
-      if (mode === "storm") {
-        var now = performance.now();
-        if (now >= nextFlash) {
-          flashLife = 1; flashPeak = 0.2 + Math.random() * 0.14;
-          bolts.push(makeBolt());
-          nextFlash = now + 2500 + Math.random() * 6000;
-          setTimeout(playThunder, 900 + Math.random() * 1600);
-        }
-      }
-      if (flashLife > 0) {
-        flashLife -= dt * 2.6;
-        if (flashLife < 0) flashLife = 0;
-      }
-      for (var b = bolts.length - 1; b >= 0; b--) {
-        bolts[b].life -= dt;
-        if (bolts[b].life <= 0) bolts.splice(b, 1);
-      }
-    }
-
-    function draw() {
-      ctx.clearRect(0, 0, W, H);
-      // 雨丝
-      ctx.lineWidth = 1;
-      for (var i = 0; i < drops.length; i++) {
-        var d = drops[i];
-        ctx.strokeStyle = "rgba(190,215,230," + d.op.toFixed(3) + ")";
-        ctx.beginPath();
-        ctx.moveTo(d.x, d.y);
-        ctx.lineTo(d.x + slantX(), d.y - d.len);
-        ctx.stroke();
-      }
-      // 海面水花（点点滴滴）
-      for (var s = 0; s < splashes.length; s++) {
-        var sp = splashes[s];
-        var a = (1 - sp.life / sp.max) * 0.5;
-        var r = 1 + sp.life * 8;
-        ctx.strokeStyle = "rgba(200,225,238," + a.toFixed(3) + ")";
-        ctx.beginPath();
-        ctx.ellipse(sp.x, sp.y, r, r * 0.4, 0, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-      // 闪电枝杈
-      for (var b = 0; b < bolts.length; b++) {
-        var bolt = bolts[b];
-        var ba = (bolt.life / bolt.max) * 0.9;
-        ctx.strokeStyle = "rgba(230,240,255," + ba.toFixed(3) + ")";
-        ctx.lineWidth = 1.6;
-        ctx.beginPath();
-        bolt.pts.forEach(function (p, idx) { idx ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]); });
-        ctx.stroke();
-      }
-      // 全屏闪光
-      flash.style.opacity = (flashPeak * flashLife).toFixed(3);
-    }
-    function slantX() { return mode === "storm" ? -1.6 : -0.8; }
-
-    function tick(now) {
-      if (!running) return;
-      var dt = Math.min(0.05, (now - last) / 1000);
-      last = now;
-      update(dt);
-      draw();
-      raf = requestAnimationFrame(tick);
-    }
-    function startLoop() {
-      if (running) return;
-      running = true;
-      last = performance.now();
-      raf = requestAnimationFrame(tick);
-    }
-    function stopLoop() {
-      running = false;
-      if (raf) { cancelAnimationFrame(raf); raf = 0; }
-      ctx.clearRect(0, 0, W, H);
-      flash.style.opacity = 0;
-    }
-
-    // ---- 合成雷声（无需音频素材） ----
-    function playThunder() {
-      try {
-        var ctxA = app && app.audio && app.audio.ctx;
-        if (!ctxA) {
-          if (!ownCtx) {
-            var AC = window.AudioContext || window.webkitAudioContext;
-            if (!AC) return;
-            ownCtx = new AC();
-          }
-          ctxA = ownCtx;
-        }
-        if (ctxA.state === "suspended") ctxA.resume();
-        var dur = 2.0 + Math.random() * 0.8;
-        var len = Math.floor(ctxA.sampleRate * dur);
-        var buf = ctxA.createBuffer(1, len, ctxA.sampleRate);
-        var ch = buf.getChannelData(0);
-        for (var i = 0; i < len; i++) ch[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 1.5);
-        var src = ctxA.createBufferSource(); src.buffer = buf;
-        var lp = ctxA.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 110; lp.Q.value = 0.7;
-        var g = ctxA.createGain(); var t0 = ctxA.currentTime;
-        g.gain.setValueAtTime(0.0001, t0);
-        g.gain.exponentialRampToValueAtTime(0.45, t0 + 0.09);
-        g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-        src.connect(lp); lp.connect(g); g.connect(ctxA.destination);
-        src.start();
-      } catch (e) {}
-    }
-
-    // ---- 菜单选择器（挂到「天空」标签页里） ----
-    var segBtns = [], indEl = null;
-    function syncUI() {
-      var idx = ORDER.indexOf(mode);
-      if (indEl) indEl.style.setProperty("--i", idx);
-      segBtns.forEach(function (b, i) { b.setAttribute("aria-checked", i === idx ? "true" : "false"); });
-    }
-    function buildFolder(page) {
-      var sec = document.createElement("section");
-      sec.className = "tw-folder";
-      sec.id = "tw-weather-folder";
-
-      var head = document.createElement("button");
-      head.type = "button";
-      head.className = "tw-folder-head";
-      head.setAttribute("aria-expanded", "true");
-      head.innerHTML = '<span class="tw-folder-title">天气</span>';
-
-      var wrap = document.createElement("div");
-      wrap.className = "tw-folder-wrap";
-      var body = document.createElement("div");
-      body.className = "tw-folder-body";
-      wrap.appendChild(body);
-      sec.appendChild(head);
-      sec.appendChild(wrap);
-
-      var row = document.createElement("div");
-      row.className = "tw-row";
-      var label = document.createElement("span");
-      label.className = "tw-label";
-      label.textContent = "天气";
-      var seg = document.createElement("div");
-      seg.className = "tw-seg";
-      seg.style.setProperty("--n", ORDER.length);
-      seg.setAttribute("role", "radiogroup");
-      indEl = document.createElement("span");
-      indEl.className = "tw-seg-ind";
-      seg.appendChild(indEl);
-      segBtns = [];
-      ORDER.forEach(function (k) {
-        var b = document.createElement("button");
-        b.type = "button";
-        b.className = "tw-seg-btn";
-        b.setAttribute("role", "radio");
-        b.textContent = MODES[k];
-        b.addEventListener("click", function () { setMode(k); });
-        seg.appendChild(b);
-        segBtns.push(b);
-      });
-      row.appendChild(label);
-      row.appendChild(seg);
-      body.appendChild(row);
-      page.appendChild(sec);
-      syncUI();
-
-      head.addEventListener("click", function () {
-        var open = head.getAttribute("aria-expanded") !== "true";
-        head.setAttribute("aria-expanded", String(open));
-        body.style.display = open ? "" : "none";
-      });
-    }
-    function injectPanel() {
-      if (document.getElementById("tw-weather-folder")) return true;
-      var folders = document.querySelectorAll(".tw-folder");
-      var page = null;
-      folders.forEach(function (f) {
-        var t = f.querySelector(".tw-folder-title");
-        if (t && /Sun|Atmosphere/i.test(t.textContent || "")) page = f.closest(".tw-page");
-      });
-      if (!page) return false;
-      buildFolder(page);
-      return true;
-    }
-
-    function setMode(k) {
-      if (!MODES[k]) k = "clear";
-      mode = k;
-      try { localStorage.setItem(STORE_KEY, k); } catch (e) {}
-      if (!baseline) captureBaseline();
-      if (mode === "clear") {
-        applyBaseline();
-        stopLoop();
-        canvas.style.display = "none";
-      } else {
-        applyWeatherUniforms();
-        canvas.style.display = "block";
-        startLoop();
-      }
-      syncUI();
-    }
-
-    // 等游戏实例与面板就绪后接入
-    var applied = false;
-    var poll = setInterval(function () {
-      if (!app) app = window.__app;
-      if (app) {
-        injectPanel();
-        if (!applied) { captureBaseline(); setMode(mode); applied = true; }
-      }
-    }, 500);
-  })();
-
-  /* ---------- 2. 看门狗：设备丢失给中文说明，不留黑屏 ---------- */
+/* ---------- 2. 看门狗：设备丢失给中文说明，不留黑屏 ---------- */
   function crashCard(reason) {
     if (document.getElementById("tw-gpu-lost")) return;
     var wrap = document.createElement("div");
