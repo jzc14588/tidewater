@@ -21,12 +21,6 @@
       "note": "低配档真实阴影贴图 1024 → 512"
     },
     {
-      "find": "fftCascades:2",
-      "replace": "fftCascades:1",
-      "expect": 1,
-      "note": "低配海浪 FFT 级联 2 → 1"
-    },
-    {
       "find": "let t=e&&e.get?e.get(`q`):null",
       "replace": "let t=e&&e.get?(e.get(`q`)||e.get(`quality`)):null",
       "expect": 1,
