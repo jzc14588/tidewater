@@ -227,6 +227,11 @@
     } catch (e) {}
   })();
 
+  /* ---------- 1a. 每次开局都重新弹出新手教练提示 ---------- */
+  (function resetGuide() {
+    try { localStorage.removeItem("tidewater.guide"); } catch (e) {}
+  })();
+
   /* ---------- 1b. 低配档运行时减负：等游戏实例出来后再压一档 ---------- */
   (function lowTweaks() {
     var tries = 0;
@@ -388,17 +393,17 @@
       var bh = baseline.haze == null ? 1 : baseline.haze;
       setV(app.haze.density, "value", Math.min(4, bh + (storm ? 1.2 : 0.8)));
     }
-    app.fft.local.windSpeed = storm ? 26 : 15;
-    app.fft.choppiness.value = storm ? 1.5 : 1.25;
-    app.fft.swell.scale = storm ? 1.65 : 1.15;
+    app.fft.local.windSpeed = storm ? 29 : 18;
+    app.fft.choppiness.value = storm ? 1.55 : 1.3;
+    app.fft.swell.scale = storm ? 1.8 : 1.25;
     if (app.shore) {
-      setV(app.shore.amplitude, "value", storm ? 1.3 : 0.7);
+      setV(app.shore.amplitude, "value", storm ? 1.4 : 0.85);
       setV(app.shore.period, "value", storm ? 10 : 11);
     }
   }
 
   function targetDrops() {
-    return tierLow() ? (mode === "storm" ? 200 : 120) : (mode === "storm" ? 420 : 260);
+    return tierLow() ? (mode === "storm" ? 240 : 150) : (mode === "storm" ? 500 : 300);
   }
   function newDrop(anyY) {
     return {
@@ -429,7 +434,7 @@
       d.y += d.speed * dt; d.x += slant * dt * 40;
       if (d.y > H + 20 || d.x < -30) drops[i] = newDrop(false);
     }
-    var spawn = mode === "storm" ? 5 : 2;
+    var spawn = mode === "storm" ? 8 : 3;
     for (var s = 0; s < spawn; s++) if (Math.random() < 0.6) splashes.push(newSplash());
     for (var k = splashes.length - 1; k >= 0; k--) {
       var sp = splashes[k]; sp.life += dt;
